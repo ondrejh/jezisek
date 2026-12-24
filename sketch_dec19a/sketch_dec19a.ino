@@ -17,6 +17,11 @@ const char WiFiAPPSK[] = "sparkfun";
 const int LED_PIN = D0; // Thing's onboard, blue LED
 const int SERVO_PIN = D2;
 
+// Pulse range for 0-180 degrees. Set explicitly: ESP8266 core 3.x defaults to
+// 1000-2000 us, which halves the swing and the bell does not ring
+const int SERVO_MIN_US = 544;
+const int SERVO_MAX_US = 2400;
+
 ESP8266WebServer server(80);
 
 bool restartReq = false;
@@ -31,6 +36,30 @@ int spd = SPEED;
 uint32_t progT[PROG_LEN] = {77,99,11,0};
 int progS[PROG_LEN] = {7,14,16,3};
 
+// In ESP8266 core 3.x Servo::write() blocks until the previous value is taken
+// over, i.e. up to one 20 ms servo period. The program moves every few ms, so
+// only remember the position here and send the latest one once per period.
+#define SERVO_PERIODA 21
+int servoCil = 90;
+bool servoZmena = false;
+
+void servoNastav(int uhel)
+{
+  servoCil = uhel;
+  servoZmena = true;
+}
+
+void servoObsluha()
+{
+  static uint32_t t = 0;
+
+  if (servoZmena && myservo.attached() && ((millis()-t) >= SERVO_PERIODA)) {
+    t = millis();
+    servoZmena = false;
+    myservo.write(servoCil);
+  }
+}
+
 int SetZero()
 {
   static int state = 0;
@@ -39,8 +68,8 @@ int SetZero()
   switch (state) {
   case 0:
     digitalWrite(LED_PIN, 0);
-    myservo.attach(SERVO_PIN);
-    myservo.write(90);
+    myservo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
+    servoNastav(90);
     t = millis();
     state++;
     break;
@@ -76,8 +105,8 @@ int JezisekPrichazi()
   switch (state) {
   case 0:
     digitalWrite(LED_PIN, 0);
-    myservo.attach(SERVO_PIN);
-    myservo.write(90);
+    myservo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
+    servoNastav(90);
     t = millis();
     progCnt = 0;
     state++;
@@ -93,7 +122,7 @@ int JezisekPrichazi()
   case 2:
     if ((millis()-t)>=spd) {
       t+=spd;
-      myservo.write(90+(cosT[acnt++]/2));
+      servoNastav(90+(cosT[acnt++]/2));
       if (acnt>=TABLEN) {
         acnt=0;
         state++;    
@@ -103,7 +132,7 @@ int JezisekPrichazi()
   case 3:
     if ((millis()-t)>=spd) {
       t+=spd;
-      myservo.write(90+(ampl/2)-cosT[acnt++]);
+      servoNastav(90+(ampl/2)-cosT[acnt++]);
       if (acnt>=TABLEN) {
         acnt=0;
         state++;
@@ -116,7 +145,7 @@ int JezisekPrichazi()
   case 4:
     if ((millis()-t)>=spd) {
       t+=spd;
-      myservo.write(90-(ampl/2)+cosT[acnt++]);
+      servoNastav(90-(ampl/2)+cosT[acnt++]);
       if (acnt>=TABLEN) {
         acnt=0;
         bcnt++;
@@ -127,7 +156,7 @@ int JezisekPrichazi()
   case 5:
     if ((millis()-t)>=spd) {
       t+=spd;
-      myservo.write(90-(ampl/2)+(cosT[acnt++]/2));
+      servoNastav(90-(ampl/2)+(cosT[acnt++]/2));
       if (acnt>=TABLEN) {
         t=millis();
         state++;
@@ -211,6 +240,8 @@ void loop()
     do_something=0;
     break;
   }
+
+  servoObsluha();
 
   // Restart after a settings change: let the response get out first and
   // never cut the bell off in the middle of ringing
