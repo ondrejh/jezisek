@@ -1,0 +1,16 @@
+# Karta na dashboard: Přidat kartu -> Ručně, vložit obsah
+type: vertical-stack
+cards:
+  - type: button
+    entity: button.jezisek
+    name: JEŽÍŠEK
+    icon: mdi:bell-ring
+    show_state: false
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.jezisek
+  - type: tile
+    entity: sensor.jezisek_stav
+    name: Stav

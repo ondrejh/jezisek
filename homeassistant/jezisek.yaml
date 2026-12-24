@@ -1,0 +1,40 @@
+# Ježíšek - balíček (package) pro Home Assistant
+# Zkopírovat do /config/jezisek.yaml, postup je v README.
+# IP adresa zvonku je tu dvakrát (rest_command a rest).
+
+rest_command:
+  jezisek:
+    url: http://192.168.1.123/api/jezisek
+    method: post
+    timeout: 5
+
+rest:
+  - resource: http://192.168.1.123/api/status
+    scan_interval: 10
+    timeout: 5
+    sensor:
+      - name: "Ježíšek stav"
+        unique_id: jezisek_stav
+        icon: mdi:bell
+        value_template: >-
+          {{ {'idle': 'Připraven', 'ringing': 'Zvoní', 'zeroing': 'Nuluje servo'}
+             .get(value_json.state, 'Neznámý') }}
+      - name: "Ježíšek signál"
+        unique_id: jezisek_signal
+        device_class: signal_strength
+        state_class: measurement
+        unit_of_measurement: dBm
+        value_template: "{{ value_json.rssi }}"
+
+template:
+  - button:
+      - name: "Ježíšek"
+        unique_id: jezisek_zvonit
+        icon: mdi:bell-ring
+        availability: "{{ is_state('sensor.jezisek_stav', 'Připraven') }}"
+        press:
+          - action: rest_command.jezisek
+          - delay: 1
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.jezisek_stav

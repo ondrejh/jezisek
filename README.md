@@ -57,25 +57,24 @@ curl -X POST http://jezisek.local/api/jezisek
 
 ### Home Assistant
 
-Příklad do `configuration.yaml`. Lepší je v routeru rezervovat pevnou IP a použít ji, `.local` se z HA nemusí přeložit.
+Tlačítko na dashboard, stav (Připraven / Zvoní / Nuluje servo) a síla signálu WiFi.
+
+1. v routeru rezervovat zvonku pevnou IP a zapsat ji do [jezisek.yaml](/homeassistant/jezisek.yaml) (je tam dvakrát)
+2. zkopírovat `jezisek.yaml` do `/config/jezisek.yaml` (třeba přes doplněk File editor)
+3. do `configuration.yaml` přidat (pokud tam `homeassistant:` už je, jen doplnit `packages:`):
 
 ```yaml
-rest_command:
-  jezisek:
-    url: http://192.168.1.50/api/jezisek
-    method: post
-
-sensor:
-  - platform: rest
-    name: Ježíšek
-    resource: http://192.168.1.50/api/status
-    value_template: "{{ value_json.state }}"
-    scan_interval: 10
+homeassistant:
+  packages:
+    jezisek: !include jezisek.yaml
 ```
+
+4. Nástroje pro vývojáře -> YAML -> Zkontrolovat konfiguraci, pak restartovat Home Assistant
+5. na dashboard přidat ruční kartu s obsahem [karta.yaml](/homeassistant/karta.yaml)
 
 ## ToDo:
 
 - [x] nastavovací stránka pro wifi, úložiště nastavení (ssid, heslo)
 - [x] pokud je uložená wifi k dipozici, nedělat AP ale připojit
 - [x] mDNS jezisek.local
-- [ ] integrace do Home Assistant
+- [x] integrace do Home Assistant
