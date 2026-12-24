@@ -1,4 +1,7 @@
 #include <ESP8266WiFi.h>
+#include <ESP8266WebServer.h>
+#include <ESP8266mDNS.h>
+#include <EEPROM.h>
 #include <Servo.h>
 
 #include "cos.h"
@@ -14,7 +17,10 @@ const char WiFiAPPSK[] = "sparkfun";
 const int LED_PIN = D0; // Thing's onboard, blue LED
 const int SERVO_PIN = D2;
 
-WiFiServer server(80);
+ESP8266WebServer server(80);
+
+bool restartReq = false;
+uint32_t restartT;
 
 Servo myservo;
 int do_something = 0;
@@ -163,149 +169,237 @@ int JezisekPrichazi()
   return state;
 }
 
-void setup() 
+void setup()
 {
   initHardware();
-  setupWiFi();
+  sitStart();
+
+  server.on("/", HTTP_GET, strankaMenu);
+  server.on("/index.html", HTTP_GET, strankaMenu);
+  server.on("/led/0", HTTP_GET, []() { strankaLed(HIGH); });
+  server.on("/led/1", HTTP_GET, []() { strankaLed(LOW); });
+  server.on("/nuluj", HTTP_GET, []() { strankaSpust(1, F("Nastavuji nulovou polohu serva")); });
+  server.on("/jezisek", HTTP_GET, []() { strankaSpust(2, F("Ježíšek přichází !!!")); });
+  server.on("/wifi", HTTP_GET, strankaWifi);
+  server.on("/wifi", HTTP_POST, ulozWifi);
+  server.on("/wifi/zapomen", HTTP_POST, zapomenWifi);
+  server.on("/api/status", HTTP_GET, apiStatus);
+  server.on("/api/nuluj", HTTP_POST, []() { apiSpust(1); });
+  server.on("/api/jezisek", HTTP_POST, []() { apiSpust(2); });
+  server.onNotFound([]() { posliZpravu(404, F("Tady nic není"), "/"); });
   server.begin();
 }
 
-void loop() 
+void loop()
 {
-  // Check if a client has connected
-  WiFiClient client = server.available();
-  if (!client) {
-    switch (do_something) {
+  server.handleClient();
+  sitObsluha(do_something == 0);
 
-    case 1:
-      if (SetZero()==0)
-        do_something=0;
-      break;
+  switch (do_something) {
 
-    case 2:
-      if (JezisekPrichazi()==0)
-        do_something=0;
-      break;
-
-    default:
+  case 1:
+    if (SetZero()==0)
       do_something=0;
-      break;
-    }
-    return;
+    break;
+
+  case 2:
+    if (JezisekPrichazi()==0)
+      do_something=0;
+    break;
+
+  default:
+    do_something=0;
+    break;
   }
 
-  // Read the first line of the request
-  String req = client.readStringUntil('\r');
-  Serial.println(req);
-  client.flush();
-
-  // Match the request
-  int val = -1; // We'll use 'val' to keep track of both the
-                // request type (read/set) and value if set.
-  if (req.indexOf("/led/0") != -1)
-    val = 1; // Will write LED high
-  else if (req.indexOf("/led/1") != -1)
-    val = 0; // Will write LED low
-  else if (req.indexOf("/jezisek") != -1)
-    val = -2; // Will print pin reads
-  else if (req.indexOf("/nuluj") != -1)
-    val = -3;
-  // Otherwise request will be invalid. We'll say as much in HTML
-
-  // Set GPIO5 according to the request
-  if (val >= 0)
-    digitalWrite(LED_PIN, val);
-
-  client.flush();
-
-  // Prepare the response. Start with the common header:
-  String s = "HTTP/1.1 200 OK\r\n";
-  s += "Content-Type: text/html\r\n\r\n";
-  s += "<!DOCTYPE HTML>\r\n<html>\r\n";
-  s += "<head>\r\n<meta charset='UTF-8'>\r\n<meta name='rating' content='general'>\r\n";
-  s += "<meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>\r\n";
-  s += "<meta http-equiv='X-UA-Compatible' content='IE=edge'>";
-  s += "<style>\r\n";
-  s += "*, *:before, *:after {-webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box;}\r\n";
-  s += "html, body {margin: 0; padding: 0; background-color: #eee; color: #333; font-family: Cambria, Arial, serif; font-size: 20px; line-height: 1.5;  text-align: center; min-height: 100%;}\r\n";
-  s += ".main {width: 100%; max-width: 400px; margin: 0 auto; min-height: 100%; padding: 20px;}\r\n";
-  if (val==-1) {
-    s += "ul {margin: 0; padding: 0; list-style: none;}\r\n";
-    s += "li {margin: 0 0 20px; padding: 0; background: none; list-style: none; text-transform: uppercase; width: 100%; max-width: 400px;}\r\n";
-    s += "li a {text-decoration: none; display: block; vertical-align: top; padding: 10px 30px; border: 1px solid #6b1511; text-align: center; color: #fff; border-radius: 10px; text-shadow: 0 1px 1px #000; box-shadow: 1px 1px 4px rgba(0, 0, 0, 0.5); background: #830e08; background: -moz-linear-gradient(top, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%); background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(204,49,43,1)), color-stop(100%, rgba(131,14,8,1))); background: -webkit-linear-gradient(top, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%); background: -o-linear-gradient(top, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%); background: -ms-linear-gradient(top, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%); background: linear-gradient(to bottom, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%); filter: progid:DXImageTransform.Microsoft.gradient( startColorstr='#cc312b', endColorstr='#830e08', GradientType=0 );}\r\n";
-    s += "li a:hover {background: #830e08; box-shadow: none;}\r\n</style>\r\n";
-  }
-  else {
-    s += "h1 {font-size: 30px; font-weight: 700; line-height: 1.2; color: #000; padding: 0; margin: 50px 0 0;}\r\n</style>\r\n";
-    s += "<meta http-equiv='refresh' content='2;url=index.html'>\r\n";
-  }
-  s += "<title>Ježíšek</title>\r\n</head>\r\n<body>\r\n";
-  s += "<div class='main'>\r\n";
-  
-  // If we're setting the LED, print out a message saying we did
-  if (val >= 0)
-  {
-    s += "<h1>Přepínám LEDku na ";
-    s += (val)?"OFF":"ON";
-    s += "</h1>\r\n";
-  }
-  else if (val == -2)
-  { // If we're reading pins, print out those values:
-    if (do_something == 0)
-      s += "<h1>Ježíšek přichází !!!</h1>\r\n";
-    else
-      s += "<h1>Hele, počkej chvilku ...</h1>\r\n";
-  }
-  else if (val == -3)
-  {
-    if (do_something == 0)
-      s += "<h1>Nastavuji nulovou polohu serva</h1>\r\n";
-    else
-      s += "<h1>Hele, počkej chvilku ...</h1>\r\n";
-  }
-  else
-  {
-    s += "<ul><li><a href='/led/1'>Rozsviť LEDku</a>\r\n<li><a href='/led/0'>Zhasni LEDku</a>\r\n";
-    s += "<li><a href='/nuluj'>Nuluj servo</a>\r\n<li><a href='/jezisek'>JEŽÍŠEK</a></ul>\r\n";
-  }
-  s += "</div>\r\n</body>\r\n</html>\r\n";
-
-  // Send the response to the client
-  client.print(s);
-  delay(1);
-  Serial.println("Client disonnected");
-
-  if (do_something == 0) {
-    if (val==-3)
-      do_something=1;
-    else if (val==-2)
-      do_something=2;
-  }
-
-  // The client will actually be disconnected 
-  // when the function returns and 'client' object is detroyed
+  // Restart after a settings change: let the response get out first and
+  // never cut the bell off in the middle of ringing
+  if (restartReq && (do_something == 0) && ((millis()-restartT) >= 1000))
+    ESP.restart();
 }
 
-void setupWiFi()
+// Start an action (1 .. zero the servo, 2 .. ring), false if busy
+bool spust(int co)
 {
-  WiFi.mode(WIFI_AP);
+  if (do_something != 0)
+    return false;
+  do_something = co;
+  return true;
+}
 
-  // Do a little work to get a unique-ish name. Append the
-  // last two bytes of the MAC (HEX'd) to "Thing-":
-  uint8_t mac[WL_MAC_ADDR_LENGTH];
-  WiFi.softAPmacAddress(mac);
-  String macID = String(mac[WL_MAC_ADDR_LENGTH - 2], HEX) +
-                 String(mac[WL_MAC_ADDR_LENGTH - 1], HEX);
-  macID.toUpperCase();
-  String AP_NameString = "ESP8266 Thing " + macID;
+void naplanujRestart()
+{
+  restartReq = true;
+  restartT = millis();
+}
 
-  char AP_NameChar[AP_NameString.length() + 1];
-  memset(AP_NameChar, 0, AP_NameString.length() + 1);
+///////////////
+// Web pages //
+///////////////
+const char CSS_ZAKLAD[] PROGMEM =
+  "*, *:before, *:after {-webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box;}\r\n"
+  "html, body {margin: 0; padding: 0; background-color: #eee; color: #333; font-family: Cambria, Arial, serif; font-size: 20px; line-height: 1.5;  text-align: center; min-height: 100%;}\r\n"
+  ".main {width: 100%; max-width: 400px; margin: 0 auto; min-height: 100%; padding: 20px;}\r\n"
+  "h1 {font-size: 30px; font-weight: 700; line-height: 1.2; color: #000; padding: 0; margin: 50px 0 0;}\r\n";
 
-  for (int i=0; i<AP_NameString.length(); i++)
-    AP_NameChar[i] = AP_NameString.charAt(i);
+const char CSS_MENU[] PROGMEM =
+  "h1 {margin: 0 0 20px;}\r\n"
+  "ul {margin: 0; padding: 0; list-style: none;}\r\n"
+  "li {margin: 0 0 20px; padding: 0; background: none; list-style: none; text-transform: uppercase; width: 100%; max-width: 400px;}\r\n"
+  "li a, button {text-decoration: none; display: block; width: 100%; font: inherit; text-transform: uppercase; cursor: pointer; padding: 10px 30px; border: 1px solid #6b1511; text-align: center; color: #fff; border-radius: 10px; text-shadow: 0 1px 1px #000; box-shadow: 1px 1px 4px rgba(0, 0, 0, 0.5); background: #830e08; background: linear-gradient(to bottom, rgba(204,49,43,1) 0%, rgba(131,14,8,1) 100%);}\r\n"
+  "li a:hover, button:hover {background: #830e08; box-shadow: none;}\r\n"
+  "form {margin: 0 0 20px;}\r\n"
+  "label {display: block; text-align: left; margin: 0 0 20px;}\r\n"
+  "input {display: block; width: 100%; font: inherit; padding: 8px; border: 1px solid #999; border-radius: 10px;}\r\n";
 
-  WiFi.softAP(AP_NameChar, WiFiAPPSK);
+String hlavicka(bool menu, const String &presmeruj)
+{
+  String s;
+  s.reserve(3000);
+  s += F("<!DOCTYPE HTML>\r\n<html>\r\n<head>\r\n<meta charset='UTF-8'>\r\n<meta name='rating' content='general'>\r\n"
+         "<meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>\r\n"
+         "<meta http-equiv='X-UA-Compatible' content='IE=edge'>\r\n<style>\r\n");
+  s += FPSTR(CSS_ZAKLAD);
+  if (menu)
+    s += FPSTR(CSS_MENU);
+  s += F("</style>\r\n");
+  if (presmeruj.length()) {
+    s += F("<meta http-equiv='refresh' content='2;url=");
+    s += presmeruj;
+    s += F("'>\r\n");
+  }
+  s += F("<title>Ježíšek</title>\r\n</head>\r\n<body>\r\n<div class='main'>\r\n");
+  return s;
+}
+
+void posliStranku(int kod, String &s)
+{
+  s += F("</div>\r\n</body>\r\n</html>\r\n");
+  server.send(kod, F("text/html; charset=utf-8"), s);
+}
+
+// Page with a single message, optionally redirecting elsewhere after 2 s
+void posliZpravu(int kod, const String &zprava, const String &presmeruj)
+{
+  String s = hlavicka(false, presmeruj);
+  s += "<h1>" + zprava + "</h1>\r\n";
+  posliStranku(kod, s);
+}
+
+String htmlEscape(const String &in)
+{
+  String s = in;
+  s.replace("&", "&amp;");
+  s.replace("<", "&lt;");
+  s.replace(">", "&gt;");
+  s.replace("'", "&#39;");
+  s.replace("\"", "&quot;");
+  return s;
+}
+
+void strankaMenu()
+{
+  String s = hlavicka(true, "");
+  s += F("<ul><li><a href='/led/1'>Rozsviť LEDku</a>\r\n<li><a href='/led/0'>Zhasni LEDku</a>\r\n"
+         "<li><a href='/nuluj'>Nuluj servo</a>\r\n<li><a href='/jezisek'>JEŽÍŠEK</a>\r\n"
+         "<li><a href='/wifi'>Nastavení WiFi</a></ul>\r\n");
+  posliStranku(200, s);
+}
+
+void strankaLed(int uroven)
+{
+  digitalWrite(LED_PIN, uroven);
+  posliZpravu(200, (uroven == HIGH) ? F("Přepínám LEDku na OFF") : F("Přepínám LEDku na ON"), "/");
+}
+
+void strankaSpust(int co, const String &zprava)
+{
+  if (spust(co))
+    posliZpravu(200, zprava, "/");
+  else
+    posliZpravu(200, F("Hele, počkej chvilku ..."), "/");
+}
+
+void strankaWifi()
+{
+  String ssid = htmlEscape(sitSsid());
+  String s = hlavicka(true, "");
+  s += F("<h1>Nastavení WiFi</h1>\r\n<p>");
+  if (sitPripojeno())
+    s += "Připojeno k " + ssid + "<br>IP " + sitIP();
+  else if (ssid.length())
+    s += "K síti " + ssid + " se nedaří připojit";
+  else
+    s += F("WiFi není nastavená");
+  s += F("</p>\r\n<form method='post' action='/wifi'>\r\n"
+         "<label>Jméno sítě (SSID)<input name='ssid' maxlength='32' required autocapitalize='none' value='");
+  s += ssid;
+  s += F("'></label>\r\n<label>Heslo<input name='heslo' type='password' maxlength='64' autocomplete='off'");
+  if (ssid.length())
+    s += F(" placeholder='prázdné = beze změny'");
+  s += F("></label>\r\n<button>Uložit</button>\r\n</form>\r\n");
+  if (ssid.length())
+    s += F("<form method='post' action='/wifi/zapomen'><button>Zapomenout síť</button></form>\r\n");
+  s += F("<ul><li><a href='/'>Zpět</a></ul>\r\n");
+  posliStranku(200, s);
+}
+
+void ulozWifi()
+{
+  String ssid = server.arg("ssid");
+  String heslo = server.arg("heslo");
+
+  if (ssid.length() < 1 || ssid.length() > 32) {
+    posliZpravu(400, F("Jméno sítě musí mít 1 až 32 bajtů"), "/wifi");
+    return;
+  }
+  // Blank password: same network keeps the saved one, a new one is open
+  bool ponechHeslo = (heslo.length() == 0) && (ssid == sitSsid());
+  if (heslo.length() != 0 && (heslo.length() < 8 || heslo.length() > 64)) {
+    posliZpravu(400, F("Heslo musí mít 8 až 64 znaků"), "/wifi");
+    return;
+  }
+  if (!sitUloz(ssid, heslo, ponechHeslo)) {
+    posliZpravu(500, F("Nastavení se nepodařilo uložit"), "/wifi");
+    return;
+  }
+  posliZpravu(200, F("Uloženo, restartuji a připojuji se. Pak mě najdeš na http://jezisek.local"), "");
+  naplanujRestart();
+}
+
+void zapomenWifi()
+{
+  if (!sitZapomen()) {
+    posliZpravu(500, F("Nastavení se nepodařilo smazat"), "/wifi");
+    return;
+  }
+  posliZpravu(200, F("Síť zapomenuta, restartuji jako AP"), "");
+  naplanujRestart();
+}
+
+//////////////
+// JSON API //
+//////////////
+void apiStatus()
+{
+  String s = F("{\"state\":\"");
+  s += (do_something == 2) ? F("ringing") : (do_something == 1) ? F("zeroing") : F("idle");
+  s += F("\",\"wifi\":\"");
+  s += sitPripojeno() ? F("sta") : F("ap");
+  s += F("\",\"ip\":\"");
+  s += sitIP();
+  s += F("\",\"rssi\":");
+  s += sitPripojeno() ? String(WiFi.RSSI()) : String(F("null"));
+  s += "}";
+  server.send(200, F("application/json"), s);
+}
+
+void apiSpust(int co)
+{
+  if (spust(co))
+    server.send(202, F("application/json"), F("{\"result\":\"started\"}"));
+  else
+    server.send(409, F("application/json"), F("{\"result\":\"busy\"}"));
 }
 
 void initHardware()
